@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -89,6 +90,8 @@ func(h HourlyPricing) Fee(v VehicleType, d time.Duration)(float64, error){
 }
 
 type ParkingLot struct{
+	mu sync.Mutex
+
 	slots []*Slot
 	byId map[string]*Slot
 	tickets map[string] *Ticket
@@ -121,6 +124,8 @@ func fits(v VehicleType, s SlotSize) bool{
 	return false
 }
 func(p *ParkingLot) Park(v Vehicle)(*Ticket, error){
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	// first of all get the valid slot
 	for _, s:= range p.slots{
 		if s.occupied== true || !fits(v.vehicle, s.size){
@@ -144,6 +149,8 @@ func(p *ParkingLot) Park(v Vehicle)(*Ticket, error){
 	return nil, errors.New("no free slot for this vehicle")
 }
 func(p *ParkingLot) UnPark(ticketId string)(float64, error){
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	// get the slot from ticket
 	// calculate the fee through IPricingStrategy
 	// unblock that slot
@@ -159,6 +166,25 @@ func(p *ParkingLot) UnPark(ticketId string)(float64, error){
 	p.byId[t.slotId].occupied= false
 	delete(p.tickets, ticketId)
 	return fee, nil
+}
+func raceTest() {
+	slots := make([]*Slot, 0, 100)
+	for i := 0; i < 100; i++ {
+		slots = append(slots, &Slot{id: fmt.Sprintf("B%d", i), floor: 1, size: Big})
+	}
+	lot := NewParkingLot(slots, HourlyPricing{rates: map[VehicleType]float64{Car: 20}})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			lot.Park(Vehicle{plate: "X", vehicle: Car})
+		}()
+	}
+	wg.Wait()
+
+	fmt.Println("tickets issued:", len(lot.tickets)) // expect 50
 }
 
 func main(){
@@ -188,4 +214,6 @@ func main(){
 
 	_, err = lot.UnPark(car.id)
 	fmt.Println("scan again ->", err)
+
+	raceTest()
 }
